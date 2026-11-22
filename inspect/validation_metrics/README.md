@@ -1,19 +1,20 @@
 # StocBench fresh-validation baseline metrics
 
-These are measured baseline-checkpoint results on the independent
-`cfgd-stocbench-v1` validation partition, campaign
-`validation-20261106T231802Z`. They are not the [paper-derived references](../paper_metrics/README.md)
-and are not final-test scores. Lower is better for every error metric below.
+These scores use the independent `cfgd-stocbench-v1` validation partition.
+They cover published checkpoints from campaign `validation-20261106T231802Z`
+and the [retrained stochastic FM checkpoint](#retrained-stochastic-fm).
+The [paper-derived references](../paper_metrics/README.md) and final-test scores
+are separate. Lower is better for every error metric below.
 
 ## Sources and precision
 
-Exported on 2026-11-10 directly from the saved metric NPZ artifacts, retaining
-floating-point scalar values in the CSVs. Tables are rounded for readability.
+Published-checkpoint results were exported on 2026-11-10 from saved metric NPZ
+artifacts. The CSVs retain floating-point values; tables round them for readability.
 All 16 jobs completed with Slurm exit code `0:0`. The export checked the intended
 ensemble sizes, 16 per-condition scores, complete schedule artifact inventories,
 finite values, and consistency of rollout scalars with their per-horizon curves.
-No new inference, training, checkpoint selection, or test evaluation was run.
-These are single-seed evaluations; no confidence intervals are provided.
+The export used existing runs. All results in this document use a single seed
+per checkpoint.
 
 Portable source paths are relative to `BENCHMARK_OUTPUT_ROOT/eval/`:
 `<stoc|det>/<baseline>/validation-20261106T231802Z/artifacts/`.
@@ -101,6 +102,51 @@ or deterministic one-step evaluation, respectively.
 500 starts. The first column comes from the 10-step pass, not the first ten
 points of the 50-step pass. Both are retained separately in the CSVs.
 
+## Retrained stochastic FM
+
+Training job `19975340` used the fork's FM recipe with seed 42, complete frozen
+training seeds 42–44 (298,500 pairs), FP32, Adam at `1e-4`, and EMA decay `0.999`.
+It completed 800 epochs and 58,400 updates, with 256 examples per GPU on 16
+GPUs and no accumulation. Periodic validation on the fresh split ran every 20
+epochs at 100 NFE. At epoch 800, training loss was `0.0827298` and the periodic
+mean, relative std, energy-distance, and 10-step enstrophy errors were
+`0.0405077`, `0.0510776`, `0.0413105`, and `18.9298`, respectively. The best
+periodic energy distance was `0.0382819` at epoch 760. Standalone evaluation
+used the final EMA at the planned training endpoint.
+
+Evaluation job `20026835` completed with exit code `0:0` in `04:23:28`.
+It matches published FM evaluation job `19735574` in evaluator source hashes,
+manifest, 16 conditions, 1,000 members per condition, 500 rollout starts,
+seed 42, batch size 32, and all 13 Euler budgets and rollout horizons.
+All 53 metric artifacts passed finiteness, shape, and scalar consistency checks.
+The evaluator saved 32 PDFs with mathtext after detecting missing LaTeX fonts.
+
+| Validation metric at 400 NFE | FM (published) | FM (retrained) | Relative change |
+|---|---:|---:|---:|
+| One-step mean error | 0.03715 | 0.03784 | +1.9% |
+| One-step relative std error | 0.03141 | 0.03070 | −2.3% |
+| One-step energy distance | 0.03585 | 0.03633 | +1.3% |
+| Spectrum avg. 1–10, separate pass | 2.1130 | 2.0609 | −2.5% |
+| Spectrum avg. 1–10, from 50-step pass | 1.7130 | 1.6991 | −0.8% |
+| Spectrum avg. 1–50 | 2.4181 | 2.2193 | −8.2% |
+| Spectrum at 50 | 3.6454 | 3.5019 | −3.9% |
+
+Relative change is `(retrained / published − 1) × 100%`. Retrained FM has the
+lowest relative std error and lowest 1–50 average spectrum error among the
+saved stochastic endpoints. Published FM retains the lowest mean error and
+energy distance. ADD-FM at 1 NFE retains the lowest separate 10-step average
+and the lowest value at step 50. These rankings describe one run per
+checkpoint and the reported inference budgets.
+
+Under `BENCHMARK_OUTPUT_ROOT`, the training run is
+`train/stoc/fm/24d91f08-efa2-4a37-bef5-fdf83a20c61e/` and evaluation is
+`eval/stoc/fm/validation-retrained-19975340/`, with `summary.md`, `artifacts/`,
+`plots/`, and `protocol_evidence.json`. The SHA-256 of the evaluated
+`checkpoints/last-ema.ckpt` is
+`0edbb8d744f97081034e7e05dc045e3aba9c7c40355013c1e8fd44d1c6140b18`.
+The evaluation lock SHA-256 is
+`aceccec467a170af569553b9557b37eaad754cedd267779c5d3a089eadee235a`.
+
 ## Deterministic one-step generation
 
 | Baseline | Mean error | Absolute std error |
@@ -134,7 +180,7 @@ first-ten average of the separate 50-step run are available in `summary.csv`.
 
 ## CSV files
 
-- [summary.csv](summary.csv): 32 rows, one per baseline and variant/task combination. One-step fields are empty on rollout rows and vice versa. Empty means inapplicable, not zero.
+- [summary.csv](summary.csv): 32 published-checkpoint rows and two `FM (retrained)` rows. One-step fields are empty on rollout rows and vice versa. Empty means inapplicable, not zero.
 - `nfe` is the actual network-call count per generated transition; `sampling_schedule` retains the solver/noise-index setting.
 - `*_mean10` comes from the separate 10-step pass. `*_mean10_from_50` averages the first ten points of the 50-step pass; `*_mean50` averages all 50. `*_at10`/`*_at50` are single horizons from that long pass.
 - [curves.csv](curves.csv): complete measured budget sweeps and per-physical-horizon rollout curves. `pass=budget_sweep` has `x=NFE`; `pass=rollout_10` or `rollout_50` has `x=physical horizon`. `nfe` and `sampling_schedule` identify the inference budget of every curve.

@@ -59,17 +59,25 @@ def write_summary(output_dir: Path, config: dict) -> None:
     """Write summary.md: one row per sampling schedule, one column per metric."""
     results = BenchmarkResult(output_dir).results
     names = _metric_names(config, results)
+    budgets = config.get("network_evaluations", {})
     lines = [
         "# StocBench Evaluation Summary",
         "",
         f"Dataset: {config['dataset']}",
         f"Checkpoint: {config['checkpoint']}",
-        "",
-        "| sampling schedule | " + " | ".join(names) + " |",
-        "|---|" + "|".join(["---:"] * len(names)) + "|",
     ]
+    if "integrator" in config:
+        lines.append(f"Integrator: {config['integrator']}")
+    header = ["sampling schedule"]
+    if budgets:
+        header.append("network evaluations")
+    lines.extend(["", "| " + " | ".join(header + names) + " |", "|---|" + "---:|" * (len(header) + len(names) - 1)])
     for row in results:
-        lines.append("| " + " | ".join([row["sampling_schedule"]] + [_format(row.get(name)) for name in names]) + " |")
+        schedule = row["sampling_schedule"]
+        values = [schedule]
+        if budgets:
+            values.append(str(budgets[schedule]))
+        lines.append("| " + " | ".join(values + [_format(row.get(name)) for name in names]) + " |")
     (output_dir / "summary.md").write_text("\n".join(lines) + "\n")
 
 

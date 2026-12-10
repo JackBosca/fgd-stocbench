@@ -9,6 +9,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import yaml
 
+from stocbench.results import write_summary
 from stocbench.utils import plotting
 
 
@@ -33,6 +34,39 @@ class EvalPlottingTests(unittest.TestCase):
                     steps, values = plotting._series(selected, "mean_error", lambda d: float(d["mean_value"]))
                     self.assertEqual(steps, (expected,))
                     self.assertEqual(values, (0.1,))
+
+    def test_fm_heun_step_budget_is_reported_as_nfe(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            plots = root / "plots.yaml"
+            plots.write_text("errors:\n  metrics: [{key: mean_error, ylabel: Error}]\n")
+            run = root / "123456"
+            artifacts = run / "artifacts"
+            artifacts.mkdir(parents=True)
+            cfg = {
+                "model": "fm",
+                "integrator": "heun",
+                "network_evaluations": {"u:50": 100},
+                "dataset": "fixture",
+                "checkpoint": "fixture.ckpt",
+            }
+            (run / "config.yaml").write_text(yaml.safe_dump(cfg))
+            np.savez(artifacts / "mean_error_u_50.npz", mean_value=0.1)
+            with patch.object(plotting, "_apply_style"), patch.object(plotting, "plot_metrics_steps") as draw:
+                draw.return_value = None
+                plotting.plot_runs([run], plots_config=plots)
+            selected = draw.call_args.args[0][0]
+            self.assertEqual(selected.label, "FM (heun)")
+            steps, values = plotting._series(selected, "mean_error", lambda d: float(d["mean_value"]))
+            self.assertEqual(steps, (100,))
+            fig, ax = plt.subplots()
+            try:
+                line = plotting._steps_line(ax, selected, steps, values)
+                self.assertEqual(tuple(line.get_xdata()), (100,))
+            finally:
+                plt.close(fig)
+            write_summary(run, cfg)
+            self.assertIn("| u:50 | 100 | 0.1 |", (run / "summary.md").read_text())
 
     def test_missing_legacy_cases_skip_panel_but_actual_cases_plot(self):
         with tempfile.TemporaryDirectory() as temp:

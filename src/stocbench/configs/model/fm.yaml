@@ -6,7 +6,8 @@ defaults:
   - _self_
 
 sigma_min: 0.001
-integrator: euler  # euler | rk4
+integrator: euler  # euler | heun | rk4
 
 lr: 1e-4
+lr_schedule: null  # optional cosine {start_step, end_step, min_lr} in optimizer updates
 weight_decay: 0.0

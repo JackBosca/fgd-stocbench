@@ -9,7 +9,7 @@ from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
 
 from .results import write_config, write_summary
-from .utils import load_model, register_resolvers
+from .utils import Schedule, load_model, register_resolvers
 from .utils.hf import resolve_hf_path
 
 torch.set_float32_matmul_precision("high")
@@ -40,6 +40,12 @@ def main(cfg: DictConfig) -> None:
         **OmegaConf.to_container(cfg.evaluate, resolve=True),
         "seed": int(cfg.seed),
     }
+    if cfg.model.name == "fm":
+        config["integrator"] = model.integrator
+        config["network_evaluations"] = {
+            schedule.label: schedule.steps * model.evaluations_per_step
+            for schedule in map(Schedule.parse, schedules)
+        }
     if trainer.is_global_zero:
         write_config(output_dir, config)
 

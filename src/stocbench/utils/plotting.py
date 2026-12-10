@@ -40,7 +40,8 @@ class Run:
     color: str | None  # None for runs absent from the registry -> matplotlib's palette cycle
     linestyle: str = "solid"
     marker: str | None = None
-    nfe: int = 1  # model evals per solver step; >1 for higher-order solvers (scales the vs-NFE x axis)
+    nfe: int = 1  # legacy conversion for runs without an explicit budget
+    network_evaluations: dict[str, int] | None = None
 
     @property
     def style(self) -> dict:  # transparent line; markers are opt-in (added only by the vs-steps plots)
@@ -72,18 +73,22 @@ def plot_runs(
         # Job-ID directories still need the model's label and NFE conversion.
         key = path.name
         config_path = path / "config.yaml"
-        if key not in registry and config_path.is_file():
-            metadata = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
+        metadata = (yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}) if config_path.is_file() else {}
+        if key not in registry:
             key = metadata.get("model", key)
         s = {**registry.get(key, {}), **overrides.get(key, {}), **overrides.get(path.name, {})}
+        label = s.get("label", key)
+        if "integrator" in metadata:
+            label = f"{label} ({metadata['integrator']})"
         runs.append(
             Run(
                 path,
-                s.get("label", key),
+                label,
                 s.get("color"),
                 s.get("linestyle", "solid"),
                 s.get("marker"),
                 s.get("nfe", 1),
+                metadata.get("network_evaluations"),
             )
         )
     out = Path(output_dir) if output_dir else (runs[0].path / "plots" if len(runs) == 1 else Path("plots"))
@@ -147,18 +152,22 @@ def _series(run, key, value):
     points = []
     for p in run.artifacts.glob(f"{key}_*.npz"):
         with np.load(p) as d:
-            n = parse_artifact_name(p)[1].steps
-            points.append((run.nfe * n - (run.nfe - 1), value(d)))  # the final step is a plain x0 readout -> 1 eval
+            schedule = parse_artifact_name(p)[1]
+            # Legacy multistage diffusion uses one evaluation on its final step.
+            fallback = run.nfe * (schedule.steps - 1) + 1
+            nfe = (run.network_evaluations or {}).get(schedule.label, fallback)
+            points.append((nfe, value(d)))
     return tuple(zip(*sorted(points))) if points else ((), ())
 
 
 def _steps_line(ax, run, steps, values):
-    """One vs-inference-steps line; fixed-step methods (single artifact, e.g. CD) become a horizontal baseline."""
-    if len(steps) == 1:
+    """Plot budgeted samples at measured NFEs and legacy fixed-step methods as baselines."""
+    if len(steps) == 1 and not run.network_evaluations:
         return ax.axhline(
             values[0], color=run.color, linestyle=run.linestyle, label=run.label, alpha=STYLE["line_alpha"]
         )
-    (line,) = ax.plot(steps, values, **run.style, marker=run.marker, markerfacecolor=run.color, markeredgewidth=0)
+    marker = (run.marker or "o") if len(steps) == 1 else run.marker
+    (line,) = ax.plot(steps, values, **run.style, marker=marker, markerfacecolor=run.color)
     return line
 
 

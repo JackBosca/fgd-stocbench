@@ -143,6 +143,18 @@ its CD schedules; tune only on validation. Use separate locks for the variants.
 Final test requires an explicit `--partition test` and a fresh run directory.
 Keep the locked settings unchanged after inspecting test results.
 
+For a 100-NFE native FM evaluation, lock `model.integrator=euler` with `u:100`
+or `model.integrator=heun` with `u:50`. Heun evaluates the velocity twice on
+every step, including the last. The FM evaluation config and summary record the
+integrator and network evaluations. Both settings support the frozen one-step
+and 10/50-step validation protocol.
+
+Native FM training accepts `model.lr_schedule` with `start_step`, `end_step`,
+and `min_lr`. The first optimizer update uses step 1. The rate is `model.lr`
+through `start_step`, then decays by cosine to `min_lr` at `end_step`. Resume
+with `ckpt_path` pointing to the full training checkpoint to restore Adam, EMA,
+and the update count.
+
 ### Validation readiness and batching
 
 The eight comparisons per variant are `si`, `fm`, `dpm2`, `ddim`, `ddpm`, `cd1`,

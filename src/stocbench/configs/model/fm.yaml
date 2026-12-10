@@ -11,3 +11,8 @@ integrator: euler  # euler | heun | rk4
 lr: 1e-4
 lr_schedule: null  # optional cosine {start_step, end_step, min_lr} in optimizer updates
 weight_decay: 0.0
+
+# Training forward only. The loss, trainable parameters and sampler use FP32.
+unet_precision: fp32
+compile_unet: false
+compile_batch_size: ${data.batch_size}

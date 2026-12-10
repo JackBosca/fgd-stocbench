@@ -155,6 +155,11 @@ through `start_step`, then decays by cosine to `min_lr` at `end_step`. Resume
 with `ckpt_path` pointing to the full training checkpoint to restore Adam, EMA,
 and the update count.
 
+FM can use BF16 autocast and compilation during training with `model.unet_precision=bf16`
+and `model.compile_unet=true`. Keep the trainer in FP32. Short microbatches use
+the eager forward at the selected training precision. Standalone sampling
+uses the original eager FP32 U-Net, with the same checkpoint keys for every mode.
+
 ### Validation readiness and batching
 
 The eight comparisons per variant are `si`, `fm`, `dpm2`, `ddim`, `ddpm`, `cd1`,

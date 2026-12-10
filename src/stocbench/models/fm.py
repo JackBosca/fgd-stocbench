@@ -18,6 +18,9 @@ class FlowMatchingModel(BaseGenerativeModel):
         weight_decay: float = 0.0,
         integrator: str = "euler",
         lr_schedule: dict[str, int | float] | None = None,
+        unet_precision: str = "fp32",
+        compile_unet: bool = False,
+        compile_batch_size: int | None = None,
     ):
         super().__init__()
         if integrator not in ("euler", "heun", "rk4"):
@@ -34,8 +37,21 @@ class FlowMatchingModel(BaseGenerativeModel):
                 or not 0 < lr_schedule["min_lr"] <= lr
             ):
                 raise ValueError("lr_schedule requires 0 <= start_step < end_step and 0 < min_lr <= lr")
+        if unet_precision not in ("fp32", "bf16"):
+            raise ValueError(f"unknown training U-Net precision: {unet_precision}")
+        if compile_unet and (type(compile_batch_size) is not int or compile_batch_size < 1):
+            raise ValueError("compile_unet requires a positive compile_batch_size")
         self.save_hyperparameters(ignore=["net"])
         self._assign_init_args(locals())
+        self._compiled_forward = None
+
+    def on_fit_start(self):
+        if self.compile_unet:
+            # Compile a callable so the registered U-Net keeps its checkpoint keys.
+            self._compiled_forward = torch.compile(
+                self.net.forward, backend="inductor", fullgraph=True, dynamic=False,
+                options={"fallback_random": True, "triton.cudagraphs": False},
+            )
 
     def on_before_optimizer_step(self, optimizer):
         if self.lr_schedule is None:
@@ -80,8 +96,18 @@ class FlowMatchingModel(BaseGenerativeModel):
         t = torch.rand(x_1.shape[0], device=x_1.device)
 
         x_t = self.phi_t(x_0, x_1, t)
-        v_pred = self.net(torch.cat([cond, x_t], dim=1), t)[:, -x_t.shape[1] :]
-        return F.mse_loss(v_pred, self.v_t(x_0, x_1, t))
+        inputs = torch.cat([cond, x_t], dim=1)
+        training = self.training and torch.is_grad_enabled()
+        forward = self.net
+        if training and self._compiled_forward is not None and len(inputs) == self.compile_batch_size:
+            forward = self._compiled_forward
+        if training and self.unet_precision == "bf16":
+            with torch.autocast(device_type=inputs.device.type, dtype=torch.bfloat16):
+                velocity = forward(inputs, t)
+            velocity = velocity.float()
+        else:
+            velocity = forward(inputs, t)
+        return F.mse_loss(velocity[:, -x_t.shape[1] :], self.v_t(x_0, x_1, t))
 
     @torch.no_grad()
     def sample(self, cond: torch.Tensor, *, sampling_schedule: tuple[str, int] = ("u", 1), return_steps: bool = False):

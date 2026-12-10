@@ -4,6 +4,7 @@ import math
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 import pytorch_lightning as pl
 import torch
@@ -130,3 +131,38 @@ class FMProtocolTests(unittest.TestCase):
     def test_rejects_invalid_schedule(self):
         with self.assertRaisesRegex(ValueError, "start_step < end_step"):
             FlowMatchingModel(AffineVelocity(), lr_schedule={"start_step": 1, "end_step": 1, "min_lr": 5e-5})
+
+    def test_training_only_bf16_compile_keeps_native_checkpoint_keys(self):
+        for channels in (1, 2):
+            class Probe(nn.Module):
+                out_channels = 1
+
+                def __init__(self, inputs):
+                    super().__init__()
+                    self.layer = nn.Conv2d(inputs, 1, 1)
+                    self.dtypes = []
+
+                def forward(self, x, t):
+                    output = self.layer(x)
+                    self.dtypes.append(output.dtype)
+                    return output
+
+            model = FlowMatchingModel(
+                Probe(channels + 1), unet_precision="bf16", compile_unet=True, compile_batch_size=4,
+            )
+            keys = set(model.state_dict())
+            compiled = Mock(wraps=model.net.forward)
+            with patch("torch.compile", return_value=compiled):
+                model.on_fit_start()
+            full = torch.ones(4, 1, channels, 2, 2)
+            for batch in (full, full[:1]):
+                loss = model.compute_loss(batch, batch)
+                self.assertEqual(loss.dtype, torch.float32)
+                loss.backward()
+            self.assertEqual(compiled.call_count, 1)
+            self.assertEqual(model.net.dtypes, [torch.bfloat16, torch.bfloat16])
+            model.eval()
+            model.sample(full[:, 0], sampling_schedule=("u", 1))
+            self.assertEqual(model.net.dtypes[-1], torch.float32)
+            self.assertEqual(compiled.call_count, 1)
+            self.assertEqual(set(model.state_dict()), keys)
